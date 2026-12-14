@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+:root {
+  --background: #06090f;
+  --foreground: #f8fafc;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+}
+
+@keyframes billFlyUp {
+  0% {
+    transform: translateY(0) scale(1) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-190px) scale(0.85) rotate(-14deg);
+    opacity: 0;
+  }
+}
+
+@keyframes billRainDown {
+  0% {
+    transform: translateY(-120px) rotate(-10deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(92vh) rotate(16deg);
+    opacity: 0;
+  }
+}
+
+.animate-bill-fly {
+  animation: billFlyUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-bill-rain {
+  animation: billRainDown 5.8s linear forwards;
+}
+
+.wallet-adapter-button-trigger {
+  background: linear-gradient(135deg, #10b981, #f59e0b) !important;
+  color: #06090f !important;
+  font-weight: 700 !important;
+  border-radius: 12px !important;
+  height: 42px !important;
+  font-size: 14px !important;
+}
