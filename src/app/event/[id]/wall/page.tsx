@@ -73,7 +73,7 @@ export default function ProjectorWallPage() {
     try {
       const res = await fetch(`/api/events/${encodeURIComponent(rawId)}/feed`);
       const data = (await res.json()) as WallFeed & { error?: string };
-      if (data.error) return;
+      if (!res.ok || data.error) return;
       setFeed(data);
 
       const newItems = data.sprays.filter((s) => !seenSigs.current.has(s.signature));
@@ -117,7 +117,7 @@ export default function ProjectorWallPage() {
 
   useEffect(() => {
     fetchFeed();
-    const timer = setInterval(fetchFeed, 3500);
+    const timer = setInterval(fetchFeed, 6000);
     return () => clearInterval(timer);
   }, [fetchFeed]);
 

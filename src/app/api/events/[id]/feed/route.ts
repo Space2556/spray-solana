@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Connection, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
+import { Connection, PublicKey } from "@solana/web3.js";
 import { getGlobalRates } from "@/lib/coingecko";
 import {
   CurrencyCode,
   CURRENCIES,
+  fiatToSol,
   fiatToUsd,
   isValidCurrency,
   usdToFiat,
@@ -13,6 +14,9 @@ import { decodeEventId, SprayMemoData } from "@/lib/events";
 export const dynamic = "force-dynamic";
 
 const RPC_URL = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || "https://api.devnet.solana.com";
+const CACHE_TTL_MS = 4000;
+
+const feedCache = new Map<string, { ts: number; body: Record<string, unknown> }>();
 
 export interface ParsedSprayItem {
   signature: string;
@@ -29,26 +33,43 @@ export interface ParsedSprayItem {
   explorerUrl: string;
 }
 
-function extractMemoTexts(instructions: unknown[]): string[] {
-  const texts: string[] = [];
-  for (const ix of instructions) {
-    if (!ix || typeof ix !== "object") continue;
-    const rec = ix as Record<string, unknown>;
-    if (rec.program === "spl-memo" && typeof rec.parsed === "string") {
-      texts.push(rec.parsed);
-    } else if (
-      rec.programId &&
-      String(rec.programId) === "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr" &&
-      typeof rec.parsed === "string"
-    ) {
-      texts.push(rec.parsed);
+function parseSprayMemo(rawMemo: string | null | undefined): Partial<SprayMemoData> | null {
+  if (!rawMemo) return null;
+  const firstBrace = rawMemo.indexOf("{");
+  if (firstBrace < 0) return null;
+
+  const candidates = [rawMemo.slice(firstBrace)];
+  const lastBrace = rawMemo.lastIndexOf("}");
+  if (lastBrace > firstBrace) {
+    candidates.push(rawMemo.slice(firstBrace, lastBrace + 1));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as Partial<SprayMemoData>;
+      if (parsed && parsed.app === "spray") {
+        return parsed;
+      }
+    } catch {
+      // keep trying candidate slices
     }
   }
-  return texts;
+  return null;
+}
+
+async function fetchSignaturesWithRetry(recipient: string) {
+  const connection = new Connection(RPC_URL, "confirmed");
+  const key = new PublicKey(recipient);
+  try {
+    return await connection.getSignaturesForAddress(key, { limit: 25 });
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    return await connection.getSignaturesForAddress(key, { limit: 25 });
+  }
 }
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
@@ -57,92 +78,55 @@ export async function GET(
     return NextResponse.json({ error: "Invalid celebration ID" }, { status: 404 });
   }
 
+  const fresh = req.nextUrl.searchParams.get("fresh") === "1";
+  const cacheKey = event.id;
+  const cached = feedCache.get(cacheKey);
+  if (!fresh && cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+    return NextResponse.json(cached.body, { status: 200 });
+  }
+
   try {
     const [rates, signatures] = await Promise.all([
       getGlobalRates(),
-      (async () => {
-        const connection = new Connection(RPC_URL, "confirmed");
-        return connection.getSignaturesForAddress(new PublicKey(event.recipient), {
-          limit: 20,
-        });
-      })(),
+      fetchSignaturesWithRetry(event.recipient),
     ]);
 
     const sprays: ParsedSprayItem[] = [];
-    if (signatures.length > 0) {
-      const connection = new Connection(RPC_URL, "confirmed");
-      const validSigs = signatures.filter((s) => !s.err).map((s) => s.signature);
-      if (validSigs.length > 0) {
-        const parsedTxs = await connection.getParsedTransactions(validSigs, {
-          maxSupportedTransactionVersion: 0,
-        });
+    const isDemo = event.id.startsWith("demo-");
 
-        for (let i = 0; i < parsedTxs.length; i++) {
-          const tx = parsedTxs[i];
-          const sig = validSigs[i];
-          if (!tx || !tx.transaction?.message?.instructions) continue;
+    for (const sigInfo of signatures) {
+      if (sigInfo.err || !sigInfo.memo) continue;
 
-          const memos = extractMemoTexts(tx.transaction.message.instructions as unknown[]);
-          let sprayMemo: Partial<SprayMemoData> | null = null;
-          for (const raw of memos) {
-            try {
-              const parsed = JSON.parse(raw) as Partial<SprayMemoData>;
-              if (parsed && parsed.app === "spray") {
-                sprayMemo = parsed;
-                break;
-              }
-            } catch {
-              // ignore non-JSON memos
-            }
-          }
+      const sprayMemo = parseSprayMemo(sigInfo.memo);
+      if (!sprayMemo) continue;
 
-          if (!sprayMemo) continue;
-          const isDemo = event.id.startsWith("demo-");
-          if (!isDemo && sprayMemo.ev && sprayMemo.ev !== event.eventKey && sprayMemo.ev !== event.id) {
-            continue;
-          }
-
-          const cur: CurrencyCode =
-            sprayMemo.cur && isValidCurrency(sprayMemo.cur) ? sprayMemo.cur : event.currency;
-          const fiatAmount = Number(sprayMemo.amt ?? 0);
-          const scale = Number(sprayMemo.sc ?? 1) || 1;
-
-          // Compute actual SOL transferred to recipient from pre/post balances
-          const accountKeys = tx.transaction.message.accountKeys ?? [];
-          const recipientIdx = accountKeys.findIndex(
-            (k) => k.pubkey.toBase58() === event.recipient
-          );
-          let lamportsReceived = 0;
-          if (recipientIdx >= 0 && tx.meta?.postBalances && tx.meta?.preBalances) {
-            lamportsReceived = Math.max(
-              0,
-              tx.meta.postBalances[recipientIdx] - tx.meta.preBalances[recipientIdx]
-            );
-          }
-          const solSent = lamportsReceived / LAMPORTS_PER_SOL;
-          const usdValue =
-            fiatAmount > 0
-              ? fiatToUsd(fiatAmount, cur, rates.prices)
-              : solSent * (rates.prices.solana?.usd ?? 0) * (1 / scale);
-          const hostCurrencyValue = usdToFiat(usdValue, event.currency, rates.prices);
-          const payerKey = accountKeys[0]?.pubkey?.toBase58?.() ?? "";
-
-          sprays.push({
-            signature: sig,
-            blockTime: tx.blockTime ?? null,
-            sender: payerKey,
-            guestName: (sprayMemo.from || "Anonymous Guest").slice(0, 24),
-            currency: cur,
-            fiatAmount: fiatAmount > 0 ? fiatAmount : Math.round(usdToFiat(usdValue, cur, rates.prices) * 100) / 100,
-            usdValue: Math.round(usdValue * 100) / 100,
-            hostCurrencyValue: Math.round(hostCurrencyValue * 100) / 100,
-            solSent: Math.round(solSent * 100000) / 100000,
-            devnetScale: scale,
-            blessing: (sprayMemo.msg || "").slice(0, 64),
-            explorerUrl: `https://explorer.solana.com/tx/${sig}?cluster=devnet`,
-          });
-        }
+      if (!isDemo && sprayMemo.ev && sprayMemo.ev !== event.eventKey && sprayMemo.ev !== event.id) {
+        continue;
       }
+
+      const cur: CurrencyCode =
+        sprayMemo.cur && isValidCurrency(sprayMemo.cur) ? sprayMemo.cur : event.currency;
+      const fiatAmount = Number(sprayMemo.amt ?? 0);
+      const scale = Number(sprayMemo.sc ?? 1) || 1;
+      const usdValue = fiatToUsd(fiatAmount, cur, rates.prices);
+      const hostCurrencyValue = usdToFiat(usdValue, event.currency, rates.prices);
+      const solSent = fiatToSol(fiatAmount, cur, rates.prices) * scale;
+      const guestName = (sprayMemo.from || "Anonymous Guest").slice(0, 24);
+
+      sprays.push({
+        signature: sigInfo.signature,
+        blockTime: sigInfo.blockTime ?? null,
+        sender: sprayMemo.from?.trim() || sigInfo.signature.slice(0, 8),
+        guestName,
+        currency: cur,
+        fiatAmount: Math.round(fiatAmount * 100) / 100,
+        usdValue: Math.round(usdValue * 100) / 100,
+        hostCurrencyValue: Math.round(hostCurrencyValue * 100) / 100,
+        solSent: Math.round(solSent * 100000) / 100000,
+        devnetScale: scale,
+        blessing: (sprayMemo.msg || "").slice(0, 64),
+        explorerUrl: `https://explorer.solana.com/tx/${sigInfo.signature}?cluster=devnet`,
+      });
     }
 
     const totalUsd = sprays.reduce((acc, s) => acc + s.usdValue, 0);
@@ -179,24 +163,27 @@ export async function GET(
         currencies: Array.from(entry.currencies),
       }));
 
-    return NextResponse.json(
-      {
-        event,
-        sprays,
-        totals: {
-          count: sprays.length,
-          totalUsd: Math.round(totalUsd * 100) / 100,
-          totalHostCurrency: Math.round(totalHostCurrency * 100) / 100,
-          totalSolOnChain: Math.round(totalSolOnChain * 100000) / 100000,
-          distinctCurrencies: Array.from(new Set(sprays.map((s) => CURRENCIES[s.currency].label))),
-        },
-        leaderboard,
-        ratesUpdatedAt: rates.updatedAt,
-        attribution: rates.attribution,
+    const body: Record<string, unknown> = {
+      event,
+      sprays,
+      totals: {
+        count: sprays.length,
+        totalUsd: Math.round(totalUsd * 100) / 100,
+        totalHostCurrency: Math.round(totalHostCurrency * 100) / 100,
+        totalSolOnChain: Math.round(totalSolOnChain * 100000) / 100000,
+        distinctCurrencies: Array.from(new Set(sprays.map((s) => CURRENCIES[s.currency].label))),
       },
-      { status: 200 }
-    );
+      leaderboard,
+      ratesUpdatedAt: rates.updatedAt,
+      attribution: rates.attribution,
+    };
+
+    feedCache.set(cacheKey, { ts: Date.now(), body });
+    return NextResponse.json(body, { status: 200 });
   } catch (err) {
+    if (cached) {
+      return NextResponse.json(cached.body, { status: 200 });
+    }
     const message = err instanceof Error ? err.message : "Failed to load on-chain feed";
     return NextResponse.json({ error: message }, { status: 500 });
   }

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { LAMPORTS_PER_SOL, Transaction } from "@solana/web3.js";
+import { LAMPORTS_PER_SOL, Transaction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import confetti from "canvas-confetti";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -92,6 +92,49 @@ interface FlyingBill {
   color: string;
 }
 
+const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+function encodeBase58(bytes: Uint8Array): string {
+  if (bytes.length === 0) return "";
+  const digits = [0];
+  for (let i = 0; i < bytes.length; i++) {
+    let carry = bytes[i];
+    for (let j = 0; j < digits.length; j++) {
+      carry += digits[j] << 8;
+      digits[j] = carry % 58;
+      carry = (carry / 58) | 0;
+    }
+    while (carry > 0) {
+      digits.push(carry % 58);
+      carry = (carry / 58) | 0;
+    }
+  }
+  let out = "";
+  for (let i = 0; i < bytes.length && bytes[i] === 0; i++) {
+    out += "1";
+  }
+  for (let i = digits.length - 1; i >= 0; i--) {
+    out += BASE58_ALPHABET[digits[i]];
+  }
+  return out;
+}
+
+function normalizeSignatureToBase58(sig: string): string {
+  if (/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(sig)) {
+    return sig;
+  }
+  try {
+    const bin = atob(sig);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return encodeBase58(bytes);
+  } catch {
+    return sig;
+  }
+}
+
 function playBillFlickSound() {
   try {
     const AudioCtx =
@@ -158,12 +201,13 @@ export default function EventSprayPage() {
     }
   }, [event]);
 
-  const refreshAll = useCallback(async () => {
+  const refreshAll = useCallback(async (fresh = false) => {
     if (!event) return;
     try {
+      const feedUrl = `/api/events/${encodeURIComponent(rawId)}/feed${fresh ? "?fresh=1" : ""}`;
       const [ratesRes, feedRes] = await Promise.all([
         fetch("/api/rates").then((r) => r.json()),
-        fetch(`/api/events/${encodeURIComponent(rawId)}/feed`).then((r) => r.json()),
+        fetch(feedUrl).then((r) => r.json()),
       ]);
       if (!ratesRes.error) setRates(ratesRes);
       if (!feedRes.error) setFeed(feedRes);
@@ -314,27 +358,29 @@ export default function EventSprayPage() {
       const rawBytes = Uint8Array.from(atob(json.transaction), (c) => c.charCodeAt(0));
       const decoded = Transaction.from(rawBytes);
       const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
-      const tx = new Transaction({
-        feePayer: publicKey,
-        blockhash,
-        lastValidBlockHeight,
-      });
-      tx.add(...decoded.instructions);
+      const messageV0 = new TransactionMessage({
+        payerKey: publicKey,
+        recentBlockhash: blockhash,
+        instructions: decoded.instructions,
+      }).compileToV0Message();
+      const vtx = new VersionedTransaction(messageV0);
 
-      let sig: string;
+      let rawSig: string;
       try {
-        sig = await sendTransaction(tx, connection, { preflightCommitment: "confirmed" });
+        rawSig = await sendTransaction(vtx, connection, { preflightCommitment: "confirmed" });
       } catch (sendErr) {
         const msg = sendErr instanceof Error ? sendErr.message : String(sendErr);
-        if (signTransaction && /signature/i.test(msg)) {
-          const signed = await signTransaction(tx);
-          sig = await connection.sendRawTransaction(signed.serialize(), {
+        const isRejected = /user rejected|rejected|cancelled|canceled/i.test(msg);
+        if (signTransaction && !isRejected) {
+          const signed = await signTransaction(vtx);
+          rawSig = await connection.sendRawTransaction(signed.serialize(), {
             preflightCommitment: "confirmed",
           });
         } else {
           throw sendErr;
         }
       }
+      const sig = normalizeSignatureToBase58(rawSig);
       await connection.confirmTransaction(
         { signature: sig, blockhash, lastValidBlockHeight },
         "confirmed"
@@ -355,7 +401,7 @@ export default function EventSprayPage() {
       setBillsCount(0);
       const newBal = await connection.getBalance(publicKey);
       setWalletSolBalance(newBal / LAMPORTS_PER_SOL);
-      setTimeout(() => refreshAll(), 1500);
+      setTimeout(() => refreshAll(true), 1500);
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : String(err);
       let friendly = rawMsg || "Transaction cancelled or failed";
@@ -722,7 +768,7 @@ export default function EventSprayPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={refreshAll}
+                    onClick={() => refreshAll(true)}
                     className="text-xs text-slate-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
                   >
                     <RefreshCw className="h-3.5 w-3.5" /> Refresh
