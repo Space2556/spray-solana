@@ -123,7 +123,7 @@ export default function ProjectorWallPage() {
 
   function triggerVisualPreview() {
     const samples: Array<{ guestName: string; amountLabel: string; blessing: string }> = [
-      { guestName: "Maya (Preview)", amountLabel: "$50", blessing: "Visual test — cheers!" },
+      { guestName: "Maya (Preview)", amountLabel: "$50", blessing: "Visual test, cheers!" },
       { guestName: "Tunde (Preview)", amountLabel: "₦10,000", blessing: "Congratulations!" },
       { guestName: "Kenji (Preview)", amountLabel: "¥5,000", blessing: "Best wishes!" },
       { guestName: "Priya (Preview)", amountLabel: "₹2,000", blessing: "Shagun blessing!" },
@@ -197,14 +197,14 @@ export default function ProjectorWallPage() {
       </header>
 
       {/* Center Stage: Live Total + Leaderboard + QR */}
-      <main className="relative z-30 grid gap-6 lg:grid-cols-12 items-center my-8">
-        <div className="lg:col-span-7 space-y-6">
+      <main className="relative z-30 grid grid-cols-1 gap-6 lg:grid-cols-12 items-center my-8">
+        <div className="lg:col-span-7 min-w-0 space-y-6">
           <div className="rounded-3xl border border-emerald-400/30 bg-slate-900/80 backdrop-blur p-7 space-y-2">
             <div className="text-xs font-bold uppercase tracking-widest text-amber-300">
               Total Celebration Sprayed ({CURRENCIES[event.currency].label})
             </div>
             <div className="text-5xl sm:text-7xl font-black tracking-tight text-emerald-300">
-              {feed ? formatFiat(feed.totals.totalHostCurrency, event.currency) : "—"}
+              {feed ? formatFiat(feed.totals.totalHostCurrency, event.currency) : "..."}
             </div>
             <div className="text-sm text-slate-300">
               {feed
@@ -242,7 +242,7 @@ export default function ProjectorWallPage() {
         </div>
 
         {/* Big Corner QR Card */}
-        <div className="lg:col-span-5 flex flex-col items-center">
+        <div className="lg:col-span-5 min-w-0 flex flex-col items-center">
           <div className="rounded-3xl border border-amber-400/40 bg-slate-900/90 p-6 text-center space-y-4 shadow-2xl">
             <div className="text-sm font-black uppercase tracking-wider text-amber-300">
               Scan to Spray in Any Currency

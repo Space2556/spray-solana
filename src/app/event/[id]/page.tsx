@@ -8,6 +8,7 @@ import { LAMPORTS_PER_SOL, Transaction } from "@solana/web3.js";
 import confetti from "canvas-confetti";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  AlertCircle,
   ArrowLeft,
   CheckCircle2,
   Copy,
@@ -24,7 +25,7 @@ import {
   VolumeX,
   Wallet,
 } from "lucide-react";
-import { ConnectWalletButton } from "@/components/SolanaWalletProvider";
+import { ConnectWalletButton, WalletHelp } from "@/components/SolanaWalletProvider";
 import {
   CURRENCIES,
   CURRENCY_LIST,
@@ -123,7 +124,7 @@ export default function EventSprayPage() {
   const event = useMemo(() => decodeEventId(rawId), [rawId]);
 
   const { connection } = useConnection();
-  const { publicKey, sendTransaction } = useWallet();
+  const { publicKey, sendTransaction, signTransaction } = useWallet();
 
   const [activeTab, setActiveTab] = useState<"spray" | "vault" | "share">("spray");
   const [rates, setRates] = useState<RatesPayload | null>(null);
@@ -260,7 +261,7 @@ export default function EventSprayPage() {
       window.open("https://faucet.solana.com/", "_blank", "noopener,noreferrer");
       setStatusMsg({
         type: "ok",
-        text: "Devnet web faucet opened & your wallet address was copied — paste at faucet.solana.com for free test SOL!",
+        text: "Devnet web faucet opened and your wallet address was copied. Paste at faucet.solana.com for free test SOL.",
         url: "https://faucet.solana.com/",
       });
     } finally {
@@ -281,6 +282,17 @@ export default function EventSprayPage() {
     setSending(true);
     setStatusMsg(null);
     try {
+      const bal = await connection.getBalance(publicKey);
+      setWalletSolBalance(bal / LAMPORTS_PER_SOL);
+      const estLamports = Math.round(estSolSend * LAMPORTS_PER_SOL);
+      if (bal < Math.max(20000, estLamports + 10000)) {
+        setStatusMsg({
+          type: "err",
+          text: "Your wallet has no Devnet SOL. Tap Get 1 Devnet SOL, fund this address, then spray again.",
+        });
+        return;
+      }
+
       const qs = new URLSearchParams({
         amount: String(stackAmount),
         currency: sprayCurrency,
@@ -300,10 +312,33 @@ export default function EventSprayPage() {
       }
 
       const rawBytes = Uint8Array.from(atob(json.transaction), (c) => c.charCodeAt(0));
-      const tx = Transaction.from(rawBytes);
+      const decoded = Transaction.from(rawBytes);
+      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+      const tx = new Transaction({
+        feePayer: publicKey,
+        blockhash,
+        lastValidBlockHeight,
+      });
+      tx.add(...decoded.instructions);
 
-      const sig = await sendTransaction(tx, connection);
-      await connection.confirmTransaction(sig, "confirmed");
+      let sig: string;
+      try {
+        sig = await sendTransaction(tx, connection, { preflightCommitment: "confirmed" });
+      } catch (sendErr) {
+        const msg = sendErr instanceof Error ? sendErr.message : String(sendErr);
+        if (signTransaction && /signature/i.test(msg)) {
+          const signed = await signTransaction(tx);
+          sig = await connection.sendRawTransaction(signed.serialize(), {
+            preflightCommitment: "confirmed",
+          });
+        } else {
+          throw sendErr;
+        }
+      }
+      await connection.confirmTransaction(
+        { signature: sig, blockhash, lastValidBlockHeight },
+        "confirmed"
+      );
 
       confetti({
         particleCount: 95,
@@ -318,13 +353,24 @@ export default function EventSprayPage() {
         url: `https://explorer.solana.com/tx/${sig}?cluster=devnet`,
       });
       setBillsCount(0);
-      const bal = await connection.getBalance(publicKey);
-      setWalletSolBalance(bal / LAMPORTS_PER_SOL);
+      const newBal = await connection.getBalance(publicKey);
+      setWalletSolBalance(newBal / LAMPORTS_PER_SOL);
       setTimeout(() => refreshAll(), 1500);
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      let friendly = rawMsg || "Transaction cancelled or failed";
+      if (/insufficient|0x1|debit an account/i.test(rawMsg)) {
+        friendly =
+          "Your wallet has no Devnet SOL. Tap Get 1 Devnet SOL, fund this address, then spray again.";
+      } else if (/user rejected|rejected|cancelled|canceled/i.test(rawMsg)) {
+        friendly = "You cancelled the request in your wallet.";
+      } else if (/missing signature|signature verification/i.test(rawMsg)) {
+        friendly =
+          "Your wallet did not sign. Make sure it is set to Devnet and has test SOL, then try again.";
+      }
       setStatusMsg({
         type: "err",
-        text: err instanceof Error ? err.message : "Transaction cancelled or failed",
+        text: friendly,
       });
     } finally {
       setSending(false);
@@ -371,22 +417,22 @@ export default function EventSprayPage() {
   const vaultBaseIsSample = !feed || feed.totals.totalUsd <= 0;
 
   return (
-    <div className="min-h-screen bg-[#06090F] text-slate-50 flex flex-col">
+    <div className="min-h-screen bg-[#06090F] text-slate-50 flex flex-col overflow-x-hidden">
       {/* Header */}
       <header className="border-b border-white/10 bg-[#06090F]/95 backdrop-blur sticky top-0 z-30">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <Link
               href="/"
-              className="rounded-xl border border-white/10 bg-white/5 p-2 hover:bg-white/10 transition"
+              className="shrink-0 rounded-xl border border-white/10 bg-white/5 p-2 hover:bg-white/10 transition"
               title="Back to Home"
             >
               <ArrowLeft className="h-4 w-4" />
             </Link>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-lg">{theme.emoji}</span>
-                <h1 className="font-black text-base sm:text-lg truncate">{event.title}</h1>
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <span className="text-lg shrink-0">{theme.emoji}</span>
+                <h1 className="font-black text-sm sm:text-lg truncate">{event.title}</h1>
               </div>
               <p className="text-xs text-slate-400 truncate">
                 Host: {event.host} • Default {hostCfg.symbol} {hostCfg.label}
@@ -394,10 +440,10 @@ export default function EventSprayPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             <Link
               href={`/event/${encodeURIComponent(rawId)}/wall`}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/20 transition"
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/10 px-2.5 sm:px-3 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/20 transition"
             >
               <Tv className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Projector Wall</span>
@@ -417,7 +463,7 @@ export default function EventSprayPage() {
               <Sparkles className="h-3 w-3" /> {theme.badge} • Solana Devnet
             </span>
             <div className="text-3xl sm:text-4xl font-black tracking-tight">
-              {feed ? formatFiat(feed.totals.totalHostCurrency, event.currency) : "—"}
+              {feed ? formatFiat(feed.totals.totalHostCurrency, event.currency) : "..."}
             </div>
             <div className="text-xs text-slate-300">
               {feed
@@ -451,9 +497,9 @@ export default function EventSprayPage() {
 
         {/* TAB 1: SPRAY BILLS */}
         {activeTab === "spray" && (
-          <div className="grid gap-6 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Interactive Bill Pad */}
-            <div className="lg:col-span-7 rounded-3xl border border-white/15 bg-slate-900/70 p-5 sm:p-6 space-y-5 relative overflow-hidden">
+            <div className="lg:col-span-7 min-w-0 rounded-3xl border border-white/15 bg-slate-900/70 p-5 sm:p-6 space-y-5 relative overflow-hidden">
               {/* Flying animated bills */}
               <div className="pointer-events-none absolute inset-x-0 bottom-20 h-56 overflow-hidden z-20">
                 {flyingBills.map((b) => (
@@ -471,14 +517,14 @@ export default function EventSprayPage() {
                 <div>
                   <h2 className="text-lg font-extrabold">Tap Bills to Build Your Spray</h2>
                   <p className="text-xs text-slate-400">
-                    Pick your own home currency — CoinGecko converts live at checkout.
+                    Pick your own home currency. CoinGecko converts live at checkout.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0 max-w-full">
                   <button
                     type="button"
                     onClick={() => setSoundOn((s) => !s)}
-                    className="rounded-xl border border-white/15 bg-slate-950 p-2 text-slate-300 hover:text-white cursor-pointer"
+                    className="shrink-0 rounded-xl border border-white/15 bg-slate-950 p-2 text-slate-300 hover:text-white cursor-pointer"
                     title="Toggle bill flick sound"
                   >
                     {soundOn ? <Volume2 className="h-4 w-4 text-emerald-400" /> : <VolumeX className="h-4 w-4" />}
@@ -491,7 +537,7 @@ export default function EventSprayPage() {
                       setStackAmount(CURRENCIES[next].denominations[1] ?? 10);
                       setBillsCount(0);
                     }}
-                    className="rounded-xl border border-white/15 bg-slate-950 px-3 py-2 text-xs font-bold text-white"
+                    className="min-w-0 max-w-full rounded-xl border border-white/15 bg-slate-950 px-3 py-2 text-xs font-bold text-white"
                   >
                     {CURRENCY_LIST.map((c) => (
                       <option key={c.code} value={c.code}>
@@ -622,28 +668,36 @@ export default function EventSprayPage() {
 
               {statusMsg && (
                 <div
-                  className={`rounded-xl border p-3 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  className={`rounded-xl border p-3 text-xs flex flex-wrap items-start justify-between gap-2 min-w-0 ${
                     statusMsg.type === "ok"
                       ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-200"
                       : "border-rose-400/40 bg-rose-500/10 text-rose-200"
                   }`}
                 >
-                  <span className="flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    {statusMsg.text}
-                  </span>
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    {statusMsg.type === "ok" ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                    )}
+                    <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                      {statusMsg.text}
+                    </span>
+                  </div>
                   {statusMsg.url && (
                     <a
                       href={statusMsg.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-bold underline"
+                      className="shrink-0 inline-flex items-center gap-1 font-bold underline"
                     >
                       Solana Explorer <ExternalLink className="h-3 w-3" />
                     </a>
                   )}
                 </div>
               )}
+
+              <WalletHelp />
 
               <button
                 type="button"
@@ -659,7 +713,7 @@ export default function EventSprayPage() {
             </div>
 
             {/* Live On-Chain Guestbook & Top Sprayers */}
-            <div className="lg:col-span-5 space-y-4">
+            <div className="lg:col-span-5 min-w-0 space-y-4">
               <div className="rounded-3xl border border-white/15 bg-slate-900/70 p-5 space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -762,7 +816,7 @@ export default function EventSprayPage() {
                 <div>
                   <h2 className="text-xl font-black flex items-center gap-2">
                     <TrendingUp className="h-5 w-5 text-amber-400" />
-                    Celebrant Gift Vault — What If You Stack Your Gifts?
+                    Celebrant Gift Vault: What If You Stack Your Gifts?
                   </h2>
                   <p className="text-xs text-slate-400 mt-1">
                     {vaultBaseIsSample
@@ -860,13 +914,17 @@ export default function EventSprayPage() {
 
         {/* TAB 3: SHARE & SOLANA BLINK */}
         {activeTab === "share" && (
-          <div className="grid gap-6 lg:grid-cols-12">
-            <div className="lg:col-span-5 rounded-3xl border border-white/15 bg-slate-900/70 p-6 flex flex-col items-center text-center space-y-4">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="lg:col-span-5 min-w-0 rounded-3xl border border-white/15 bg-slate-900/70 p-6 flex flex-col items-center text-center space-y-4">
               <div className="flex items-center gap-2 text-sm font-extrabold">
                 <QrCode className="h-4 w-4 text-emerald-400" /> Table & Screen QR Code
               </div>
-              <div className="rounded-2xl bg-white p-4">
-                <QRCodeSVG value={pageUrl} size={200} />
+              <div className="rounded-2xl bg-white p-3 max-w-full">
+                <QRCodeSVG
+                  value={pageUrl}
+                  size={200}
+                  style={{ width: "100%", height: "auto", maxWidth: 200 }}
+                />
               </div>
               <p className="text-xs text-slate-400">
                 Print for wedding tables or display on screens. Guests scan and spray in under 10
@@ -880,10 +938,10 @@ export default function EventSprayPage() {
               </Link>
             </div>
 
-            <div className="lg:col-span-7 rounded-3xl border border-white/15 bg-slate-900/70 p-6 space-y-4">
+            <div className="lg:col-span-7 min-w-0 rounded-3xl border border-white/15 bg-slate-900/70 p-6 space-y-4">
               <h2 className="text-lg font-extrabold">Solana Actions & Blinks v2 Links</h2>
               <p className="text-xs text-slate-400">
-                Share the Blink URL on X, WhatsApp, or Telegram — compatible Solana wallets render
+                Share the Blink URL on X, WhatsApp, or Telegram. Compatible Solana wallets render
                 quick-spray buttons directly inline.
               </p>
 
@@ -895,9 +953,9 @@ export default function EventSprayPage() {
               ].map((item) => (
                 <div
                   key={item.key}
-                  className="rounded-xl border border-white/10 bg-slate-950 p-3 flex items-center justify-between gap-3"
+                  className="rounded-xl border border-white/10 bg-slate-950 p-3 flex items-center justify-between gap-3 min-w-0"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="text-[11px] font-bold text-emerald-400">{item.label}</div>
                     <div className="text-xs font-mono text-slate-300 truncate">{item.value}</div>
                   </div>
@@ -972,7 +1030,7 @@ function GrowthSvgChart({ series }: { series: GrowthSeries[] }) {
         strokeDasharray="4 4"
         strokeWidth="1"
       />
-      <text x={pad} y={zeroY - 4} fill="#64748B" fontSize="10">
+      <text x={4} y={zeroY - 4} fill="#64748B" fontSize="10">
         0%
       </text>
       {series.map((s, idx) => {

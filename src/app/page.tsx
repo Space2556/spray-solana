@@ -82,7 +82,7 @@ export default function HomePage() {
   const demoList = Object.values(BUILTIN_EVENTS);
 
   return (
-    <div className="min-h-screen bg-[#06090F] text-slate-50 flex flex-col">
+    <div className="min-h-screen bg-[#06090F] text-slate-50 flex flex-col overflow-x-hidden">
       {/* Top CoinGecko Live FX Ticker */}
       <div className="border-b border-white/10 bg-slate-950/90 px-4 py-2 text-xs">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
@@ -99,7 +99,7 @@ export default function HomePage() {
                 <span>• {formatFiat(rates.prices.solana?.gbp ?? 0, "gbp")}</span>
                 <span>• {formatFiat(rates.prices.solana?.jpy ?? 0, "jpy")}</span>
                 <span className="hidden md:inline text-amber-300">
-                  Gold (PAXG): ${rates.prices["pax-gold"]?.usd?.toLocaleString() ?? "—"}
+                  Gold (PAXG): ${rates.prices["pax-gold"]?.usd?.toLocaleString() ?? "..."}
                 </span>
               </>
             ) : ratesError ? (
@@ -121,17 +121,17 @@ export default function HomePage() {
 
       {/* Header */}
       <header className="border-b border-white/10 bg-[#06090F]/90 backdrop-blur sticky top-0 z-30">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-amber-400 text-slate-950 font-black text-lg shadow-lg shadow-emerald-500/20">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3.5">
+          <Link href="/" className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-amber-400 text-slate-950 font-black text-lg shadow-lg shadow-emerald-500/20">
               S
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="font-black tracking-tight text-lg leading-none">SPRAY</div>
-              <div className="text-[11px] text-slate-400">Global Cashless Celebrations</div>
+              <div className="text-[11px] text-slate-400 truncate">Global Cashless Celebrations</div>
             </div>
           </Link>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 shrink-0">
             <Link
               href="/event/demo-wedding/wall"
               className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 transition"
@@ -146,21 +146,21 @@ export default function HomePage() {
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 space-y-14">
         {/* Hero */}
-        <section className="grid gap-8 lg:grid-cols-12 items-center">
-          <div className="lg:col-span-7 space-y-6">
+        <section className="grid grid-cols-1 gap-8 lg:grid-cols-12 items-center">
+          <div className="lg:col-span-7 min-w-0 space-y-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-300">
               <Globe2 className="h-3.5 w-3.5" />
               10+ Currencies • Solana Devnet + Blinks • Live CoinGecko FX
             </div>
             <h1 className="text-4xl sm:text-5xl font-black tracking-tight leading-[1.08]">
-              Spray money at any celebration —{" "}
+              Spray money at any celebration:{" "}
               <span className="bg-gradient-to-r from-emerald-400 via-amber-300 to-emerald-300 bg-clip-text text-transparent">
                 zero cash, any currency.
               </span>
             </h1>
             <p className="text-base sm:text-lg text-slate-300 max-w-2xl leading-relaxed">
               Whether it’s a Wedding Money Dance, an Owambe party, Lunar Red Envelopes, Indian
-              Shagun, or a live DJ set — guests tap bills in their own home currency, rain animated
+              Shagun, or a live DJ set, guests tap bills in their own home currency, rain animated
               notes onto the venue screen, and help the celebrant stack gifts in Digital Dollars,
               Tokenized Gold, or Tokenized Stocks.
             </p>
@@ -198,7 +198,7 @@ export default function HomePage() {
           </div>
 
           {/* Host a Celebration Creator Form */}
-          <div className="lg:col-span-5 rounded-3xl border border-white/15 bg-slate-900/70 p-6 shadow-2xl">
+          <div className="lg:col-span-5 min-w-0 rounded-3xl border border-white/15 bg-slate-900/70 p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h2 className="text-lg font-extrabold">Host a Celebration</h2>
@@ -264,7 +264,7 @@ export default function HomePage() {
                   >
                     {CURRENCY_LIST.map((c) => (
                       <option key={c.code} value={c.code}>
-                        {c.symbol} {c.label} — {c.name}
+                        {c.symbol} {c.label} ({c.name})
                       </option>
                     ))}
                   </select>
@@ -327,7 +327,7 @@ export default function HomePage() {
             <div>
               <h2 className="text-2xl font-black">Explore Global Celebration Rooms</h2>
               <p className="text-sm text-slate-400">
-                Try any cultural format live — every guest sprays in their own currency, unified
+                Try any cultural format live. Every guest sprays in their own currency, unified
                 live by CoinGecko FX.
               </p>
             </div>

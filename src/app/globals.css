@@ -54,4 +54,25 @@ body {
   border-radius: 12px !important;
   height: 42px !important;
   font-size: 14px !important;
+  white-space: nowrap !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+  padding: 0 16px !important;
+}
+
+@media (max-width: 640px) {
+  .wallet-adapter-button-trigger {
+    height: 38px !important;
+    font-size: 12px !important;
+    padding: 0 12px !important;
+    max-width: 140px;
+  }
+  .wallet-adapter-button-start-icon {
+    display: none !important;
+  }
+}
+
+.wallet-adapter-modal-wrapper {
+  max-width: 92vw;
 }

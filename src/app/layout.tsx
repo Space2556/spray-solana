@@ -14,9 +14,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SPRAY — Cashless Global Celebrations on Solana",
+  title: "SPRAY: Cashless Global Celebrations on Solana",
   description:
-    "Spray money at weddings, money dances, lunar red envelopes, shaguns, and live shows in any currency — settled instantly on Solana with live CoinGecko FX & RWA gift vaults.",
+    "Spray money at weddings, money dances, lunar red envelopes, shaguns, and live shows in any currency, settled instantly on Solana with live CoinGecko FX and RWA gift vaults.",
 };
 
 export default function RootLayout({
